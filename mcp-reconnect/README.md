@@ -1,35 +1,32 @@
 # paseo-mcp-reconnect
 
-See which of a [Paseo](https://github.com/getpaseo/paseo) chat's MCP servers are down or need a sign-in, and reconnect them without starting a new session.
+See which of a [Paseo](https://github.com/getpaseo/paseo) chat's MCP servers are down or need a sign-in, sign in to each with one click, and reconnect them without starting a new session. Works for Claude and Codex chats, and with several accounts through ZeroSub.
 
-Claude's own `/mcp` needs its interactive terminal UI, which Paseo doesn't run, so when an MCP server drops there's no way to reconnect it from inside the chat. This plugin restarts the chat's Claude process instead, keeping the conversation, and then shows which servers came back.
+Claude's own `/mcp` needs its interactive terminal UI, which Paseo doesn't run, so when an MCP server drops there's no way to fix it from inside the chat. This plugin signs in for you and restarts the chat's process, keeping the conversation.
 
 ## Usage
 
-Chats whose MCP servers failed or need a sign-in get an **MCP** pill on their composer with how many. Pressing it lists each server's state, with the reason a server failed, and offers:
+Chats with servers that need you get an **MCP** pill on their composer with how many. Pressing it shows the account the chat runs on and every server that needs attention:
 
-- **Reconnect** restarts the chat's Claude process, then checks every server and shows what came back. The pill says when it's restarting, and confirms the new process actually opened.
-- **Check again** checks every server without restarting anything, the way a new Claude process in that folder would see them (`claude mcp list`, about 20 seconds with two dozen servers).
-- **Sign in…** opens a terminal tab running `claude` in the workspace, where `/mcp` can sign servers in. Restarting doesn't fix a server that needs a sign-in. claude.ai connectors link to their settings on claude.ai instead.
+- **Needs sign-in**: **Sign in** signs that account in to the server and opens the sign-in page in your browser. Once you finish there, the plugin checks the server and reconnects the chat, or does so when its turn ends if it's busy.
+- **Reconnect to use**: the account reaches these now, but the chat's process still has them down. **Reconnect chat** fixes them.
+- **Failed**, with the reason.
 - **Ignore** stops a server you don't use from counting, in every chat.
 
-`/mcp-reconnect` in a chat does the same as Reconnect, with the pill showing progress and the result. Both refuse while the chat is mid-turn, because a restart would cut the turn off.
+**Reconnect** restarts the chat's process and confirms it reopened. **Check** checks the account's servers again. `/mcp-reconnect` in a chat does the same as Reconnect. Neither runs while the chat is mid-turn, since a restart would cut the turn off.
 
-Between checks, the pill follows what Claude records in the chat's transcript whenever its tools change: which servers are still connecting, need a sign-in or failed.
+## Where the state comes from
 
-## Codex chats
+Each chat runs on an account: with [ZeroSub](https://github.com/kapybara-org/zerosub), the one ZeroSub put it on, else the CLI's own login. Checks and sign-ins run as that account, so a sign-in lands where the chat will use it.
 
-Codex chats get the same pill. Codex records which servers' tools a chat has in its session log, but nothing about a server that failed, so the plugin compares that with the servers `codex mcp list` says are configured:
+- **Claude**: what the chat's process last recorded in its transcript, which it writes only when its tools change, combined with a live `claude mcp list` as the account, in the chat's folder (about 10 seconds). A live check runs when you open the popover, after a sign-in or reconnect, and every 10 minutes for chats used in the last half hour.
+- **Codex**: which servers' tools the chat's session log shows, compared with `codex mcp list` for the account. A server that isn't signed in needs a sign-in, and one that never came up though Codex worked well past its startup timeout failed. Codex never records a server dropping, so one that went down mid-chat still shows as connected. The popover also lists the ChatGPT apps the chat can use.
 
-- A server that isn't signed in **needs a sign-in**. Its **Sign in** link opens a terminal tab running `codex mcp login <server>`.
-- A server that never showed up, though Codex worked on a turn well past the server's startup timeout, **failed**.
-- Until then it's **not connected yet**. Codex only notes a server that came up late when the next message starts.
-
-**Reconnect** restarts the chat's Codex process. **Check again** reads the log and the sign-ins again; Codex can't be asked to connect without starting a thread. Codex never records a server dropping, so one that went down mid-chat still shows as connected. The popover also lists the ChatGPT apps the chat can use.
+Sign-ins run `claude mcp login` or `codex mcp login` in the background (Claude's under `script`, which it needs for a terminal), and give up after 10 minutes.
 
 ## Install
 
-Requires the Paseo desktop app, version 0.17 or later. Plugins are trusted, unsandboxed code, so read the source before installing.
+Requires the Paseo desktop app, version 0.17 or later, on macOS or Linux. Plugins are trusted, unsandboxed code, so read the source before installing.
 
 ```bash
 paseo plugin install git:AntonyToron/paseo-plugins:mcp-reconnect

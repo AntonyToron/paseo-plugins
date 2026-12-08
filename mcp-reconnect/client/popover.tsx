@@ -1,231 +1,371 @@
+import type { PluginTheme } from "@getpaseo/plugin";
 import { openExternalUrl, type PluginButtonContentProps } from "@getpaseo/plugin/client";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
-import type { ChatMcp } from "../shared/contracts";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import type { ServerRow } from "../shared/contracts";
 import { ignoredServers, subscribe, view } from "./store";
-import { ago, problems, RESULT_SHOWN_MS } from "./summary";
-
-type Server = ChatMcp["servers"][number];
+import { ago, groupServers, RESULT_SHOWN_MS } from "./summary";
 
 export interface PopoverActions {
   reconnect(agentId: string, workspaceId: string): void;
-  check(agentId: string, workspaceId: string): void;
+  check(agentId: string, workspaceId: string, force: boolean): void;
   ignore(name: string, ignored: boolean): void;
-  signIn(agentId: string, server?: string): Promise<void>;
+  signIn(agentId: string, server: string): Promise<string>;
+  cancelSignIn(agentId: string, server: string): void;
 }
 
 // Set by the plugin's contribute(); the popover is registered once and outlives any one poll.
 export const actions: { current: PopoverActions | null } = { current: null };
 
-const CONNECTOR_SETTINGS = "https://claude.ai/settings/connectors";
-const isConnector = (name: string) => name.startsWith("claude.ai ");
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export function McpPopover(props: PluginButtonContentProps) {
-  const agentId = props.context === "agent" ? props.agentId : null;
-  const { chat, activity } = useSyncExternalStore(subscribe, () => view(agentId ?? ""));
-  const ignored = useSyncExternalStore(subscribe, ignoredServers);
-  const [signInNote, setSignInNote] = useState<string | null>(null);
-  const { colors } = props.theme;
-  if (!agentId) return null;
-  const workspaceId = props.workspaceId;
-  const busy = activity?.kind === "reconnecting" || activity?.kind === "checking";
-  const found = problems(chat, ignored);
-  const connected = (chat?.servers ?? []).filter((server) => server.state === "connected");
-  const pending = (chat?.servers ?? []).filter((server) => server.state === "pending");
-  const codex = chat?.provider === "codex";
-  const signIn = (server?: string) => {
-    void actions.current
-      ?.signIn(agentId, server)
-      .then(() =>
-        setSignInNote(
-          server
-            ? `Opened an "MCP sign-in" terminal tab running \`codex mcp login ${server}\`. Finish in the browser, then press Reconnect.`
-            : 'Opened an "MCP sign-in" terminal tab running Claude. Type /mcp there, sign in, then press Reconnect.',
-        ),
-      )
-      .catch((error: unknown) =>
-        setSignInNote(
-          `Couldn't open a terminal: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-      );
-  };
-  const ignoredHere = (chat?.servers ?? []).filter(
-    (server) => server.state !== "connected" && ignored.has(server.name),
-  );
-
-  const text = { fontSize: 13, color: colors.foreground } as const;
-  const muted = { fontSize: 12, color: colors.foregroundMuted } as const;
-  const heading = {
-    fontSize: 11,
-    fontWeight: "600" as const,
-    color: colors.foregroundMuted,
-    letterSpacing: 0.3,
-  };
-  const link = (label: string, onPress: () => void, tone: "accent" | "muted" = "accent") => (
-    <Pressable accessibilityRole="button" onPress={onPress} disabled={busy}>
-      <Text
-        style={{ fontSize: 12, color: tone === "accent" ? colors.accent : colors.foregroundMuted }}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-  const button = (label: string, onPress: () => void, primary = false) => (
+function Button({
+  label,
+  onPress,
+  theme,
+  tone = "default",
+  disabled = false,
+}: {
+  label: string;
+  onPress: () => void;
+  theme: PluginTheme;
+  tone?: "primary" | "default" | "quiet";
+  disabled?: boolean;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const { colors } = theme;
+  const primary = tone === "primary";
+  return (
     <Pressable
       accessibilityRole="button"
       onPress={onPress}
-      disabled={busy}
+      disabled={disabled}
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
       style={{
-        paddingHorizontal: 10,
-        paddingVertical: 6,
+        paddingHorizontal: tone === "quiet" ? 6 : 10,
+        paddingVertical: 5,
         borderRadius: 6,
-        borderWidth: 1,
+        borderWidth: tone === "quiet" ? 0 : 1,
         borderColor: primary ? colors.accent : colors.border,
-        backgroundColor: primary ? colors.accent : "transparent",
-        opacity: busy ? 0.5 : 1,
+        backgroundColor: primary ? colors.accent : hovered ? colors.surface2 : "transparent",
+        opacity: disabled ? 0.5 : hovered && primary ? 0.9 : 1,
       }}
     >
       <Text
         style={{
           fontSize: 12,
-          fontWeight: "600",
-          color: primary ? colors.accentForeground : colors.foreground,
+          fontWeight: tone === "quiet" ? "400" : "600",
+          color: primary
+            ? colors.accentForeground
+            : tone === "quiet"
+              ? colors.foregroundMuted
+              : colors.foreground,
         }}
       >
         {label}
       </Text>
     </Pressable>
   );
-  const row = (server: Server, trailing: ReactNode) => (
-    <View key={server.name} style={{ flexDirection: "row", gap: 10, alignItems: "flex-start" }}>
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text style={text}>{server.name}</Text>
-        {server.detail ? (
-          <Text style={muted} numberOfLines={2}>
-            {server.detail}
-          </Text>
-        ) : null}
-      </View>
-      {trailing}
+}
+
+function Row({ theme, children }: { theme: PluginTheme; children: ReactNode }) {
+  const [hovered, setHovered] = useState(false);
+  return (
+    <View
+      // @ts-expect-error react-native-web takes hover callbacks on View
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        paddingHorizontal: 8,
+        paddingVertical: 6,
+        marginHorizontal: -8,
+        borderRadius: 6,
+        backgroundColor: hovered ? theme.colors.surface1 : "transparent",
+      }}
+    >
+      {children}
     </View>
   );
+}
 
-  const status = (() => {
-    if (activity?.kind === "reconnecting")
-      return codex
-        ? "Restarting this chat's Codex process…"
-        : "Restarting this chat's Claude process, then checking every server. This takes about half a minute.";
-    if (activity?.kind === "checking")
-      return codex
-        ? "Reading this chat's Codex log again, and which servers need a sign-in…"
-        : "Checking every server, as a new Claude process here would see them…";
-    if (activity?.kind === "error" && Date.now() - activity.at < RESULT_SHOWN_MS)
-      return activity.message;
-    if (activity?.kind === "done" && activity.reopened === false)
-      return "The restart wasn't confirmed: Paseo didn't reopen the chat within 30 seconds. Try again.";
-    if (!chat) return "No MCP state recorded for this chat yet.";
-    const when = ago(chat.at);
-    if (codex)
-      return activity?.kind === "done" && activity.reopened
-        ? "Restarted this chat's Codex process. Codex notes each server as it comes up, from your next message on, and never notes one dropping."
-        : `From this chat's Codex log, last written ${when}. Codex never notes a server dropping, so one that went down mid-chat still shows as connected.`;
-    if (chat.source === "check")
-      return activity?.kind === "done" && activity.reopened
-        ? `Restarted this chat's Claude process and checked every server ${when}.`
-        : `Checked every server ${when}.`;
-    return `As Claude recorded at this chat's last change, ${when}. Check again to see every server.`;
+function Dot({ color }: { color: string }) {
+  return <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color }} />;
+}
+
+export function McpPopover(props: PluginButtonContentProps) {
+  const agentId = props.context === "agent" ? props.agentId : null;
+  const { chat, activity } = useSyncExternalStore(subscribe, () => view(agentId ?? ""));
+  const ignored = useSyncExternalStore(subscribe, ignoredServers);
+  const [showConnected, setShowConnected] = useState(false);
+  const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
+  const theme = props.theme;
+  const { colors } = theme;
+  const workspaceId = props.workspaceId;
+
+  // Opening the popover is when an up-to-date answer matters, so check unless one just ran.
+  useEffect(() => {
+    if (agentId) actions.current?.check(agentId, workspaceId, false);
+  }, [agentId, workspaceId]);
+
+  if (!agentId) return null;
+  const groups = groupServers(chat, ignored);
+  const busy = activity?.kind === "reconnecting";
+  const muted = { fontSize: 12, color: colors.foregroundMuted } as const;
+  const name = { fontSize: 13, color: colors.foreground } as const;
+  const heading = {
+    fontSize: 11,
+    fontWeight: "600" as const,
+    color: colors.foregroundMuted,
+    letterSpacing: 0.3,
+    marginTop: 4,
+  };
+
+  const reconnect = () => actions.current?.reconnect(agentId, workspaceId);
+  const signIn = (server: string) => {
+    setRowErrors((current) => {
+      const next = { ...current };
+      delete next[server];
+      return next;
+    });
+    void actions.current
+      ?.signIn(agentId, server)
+      .then((url) => openExternalUrl(url))
+      .catch((error: unknown) =>
+        setRowErrors((current) => ({ ...current, [server]: errorText(error) })),
+      );
+  };
+  const ignoreLink = (server: ServerRow) => (
+    <Button
+      label="Ignore"
+      tone="quiet"
+      theme={theme}
+      onPress={() => actions.current?.ignore(server.name, true)}
+    />
+  );
+  const detailLine = (text: string | null | undefined, danger = false) =>
+    text ? (
+      <Text style={[muted, danger && { color: colors.statusDanger }]} numberOfLines={2}>
+        {text}
+      </Text>
+    ) : null;
+
+  const signInRow = (server: ServerRow) => {
+    const signIn_ = server.signIn;
+    const error = rowErrors[server.name] ?? (signIn_?.state === "failed" ? signIn_.error : null);
+    return (
+      <Row key={server.name} theme={theme}>
+        {signIn_?.state === "waiting" ? (
+          <ActivityIndicator size={8} color={colors.accent} />
+        ) : (
+          <Dot color={colors.statusWarning} />
+        )}
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={name}>{server.name}</Text>
+          {signIn_?.state === "waiting" ? detailLine("Finish signing in in your browser…") : null}
+          {signIn_?.state === "done" ? detailLine("Signed in. Reconnecting the chat…") : null}
+          {detailLine(error, true)}
+        </View>
+        {signIn_?.state === "waiting" ? (
+          <>
+            {signIn_.url ? (
+              <Button
+                label="Open page"
+                tone="quiet"
+                theme={theme}
+                onPress={() => void openExternalUrl(signIn_.url ?? "")}
+              />
+            ) : null}
+            <Button
+              label="Cancel"
+              tone="quiet"
+              theme={theme}
+              onPress={() => actions.current?.cancelSignIn(agentId, server.name)}
+            />
+          </>
+        ) : (
+          <>
+            {ignoreLink(server)}
+            <Button
+              label={error ? "Try again" : "Sign in"}
+              tone="primary"
+              theme={theme}
+              onPress={() => signIn(server.name)}
+            />
+          </>
+        )}
+      </Row>
+    );
+  };
+
+  const header = (() => {
+    const provider = chat?.provider === "codex" ? "Codex" : "Claude";
+    const account = chat?.account;
+    const checked =
+      chat?.checking || activity?.kind === "checking"
+        ? "checking…"
+        : chat?.checkedAt
+          ? `checked ${ago(chat.checkedAt)}`
+          : chat?.recordedAt
+            ? `as the chat saw it ${ago(chat.recordedAt)}`
+            : "not checked yet";
+    return (
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ fontSize: 13, fontWeight: "600", color: colors.foreground }}>
+            {provider} · {account?.label ?? "…"}
+          </Text>
+          <Text style={muted} numberOfLines={1}>
+            {[account?.email, checked].filter(Boolean).join(" · ")}
+          </Text>
+        </View>
+        {chat?.checking || activity?.kind === "checking" ? (
+          <ActivityIndicator size={12} color={colors.foregroundMuted} />
+        ) : (
+          <Button
+            label="Check"
+            tone="quiet"
+            theme={theme}
+            disabled={busy}
+            onPress={() => actions.current?.check(agentId, workspaceId, true)}
+          />
+        )}
+        <Button
+          label={busy ? "Reconnecting…" : "Reconnect"}
+          theme={theme}
+          disabled={busy}
+          onPress={reconnect}
+        />
+      </View>
+    );
   })();
 
+  const notice = (() => {
+    if (activity?.kind === "error" && Date.now() - activity.at < RESULT_SHOWN_MS)
+      return detailLine(activity.message, true);
+    if (activity?.kind === "done" && activity.reopened === false)
+      return detailLine(
+        "Paseo didn't confirm the chat reopened within 30 seconds. Try again.",
+        true,
+      );
+    if (chat?.checkError) return detailLine(`Last check failed: ${chat.checkError}`, true);
+    if (chat?.reconnectQueued)
+      return detailLine("Signed in. The chat reconnects when this turn ends.");
+    return null;
+  })();
+
+  const nothingWrong =
+    chat && !groups.needsSignIn.length && !groups.reconnectFixes.length && !groups.failed.length;
+
   return (
-    <View style={{ padding: 14, gap: 12, minWidth: 340, maxWidth: 480 }}>
-      {/* First, since a long list of servers pushes anything after it out of the popover. */}
-      <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-        {button("Reconnect", () => actions.current?.reconnect(agentId, workspaceId), true)}
-        {button("Check again", () => actions.current?.check(agentId, workspaceId))}
-        {!codex &&
-        found.some((server) => server.state === "needs-auth" && !isConnector(server.name))
-          ? button("Sign in…", () => signIn())
-          : null}
-      </View>
-      {signInNote ? <Text style={muted}>{signInNote}</Text> : null}
-      <Text style={muted}>{status}</Text>
-      {found.filter((server) => server.state === "failed").length ? (
-        <View style={{ gap: 8 }}>
-          <Text style={heading}>FAILED</Text>
-          {found
-            .filter((server) => server.state === "failed")
-            .map((server) =>
-              row(
-                server,
-                link("Ignore", () => actions.current?.ignore(server.name, true), "muted"),
-              ),
-            )}
-        </View>
-      ) : null}
-      {found.filter((server) => server.state === "needs-auth").length ? (
-        <View style={{ gap: 8 }}>
-          <Text style={heading}>NEEDS SIGN-IN</Text>
-          <Text style={muted}>
-            {codex
-              ? "Restarting doesn't help these. Sign in to each, then reconnect."
-              : "Restarting doesn't help these. Sign in with /mcp in a terminal Claude, or at claude.ai for claude.ai connectors, then reconnect."}
-          </Text>
-          {found
-            .filter((server) => server.state === "needs-auth")
-            .map((server) =>
-              row(
-                server,
-                <View style={{ flexDirection: "row", gap: 12 }}>
-                  {codex ? link("Sign in", () => signIn(server.name)) : null}
-                  {!codex && isConnector(server.name)
-                    ? link("claude.ai", () => void openExternalUrl(CONNECTOR_SETTINGS))
-                    : null}
-                  {link("Ignore", () => actions.current?.ignore(server.name, true), "muted")}
-                </View>,
-              ),
-            )}
-        </View>
-      ) : null}
-      {pending.length ? (
-        <Text style={muted}>
-          {codex ? "Not connected yet" : "Still connecting"}:{" "}
-          {pending.map((server) => server.name).join(", ")}
-          {codex ? ". Codex notes a server once it's up, from the next message on." : ""}
-        </Text>
-      ) : null}
-      {connected.length ? (
-        <Text style={muted} numberOfLines={3}>
-          Connected ({connected.length}): {connected.map((server) => server.name).join(", ")}
-        </Text>
-      ) : null}
-      {chat?.apps.length ? (
-        <Text style={muted} numberOfLines={3}>
-          ChatGPT apps ({chat.apps.length}): {chat.apps.join(", ")}
-        </Text>
-      ) : null}
-      {ignoredHere.length ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-          <Text style={muted}>Ignored:</Text>
-          {ignoredHere.map((server) => (
-            <Pressable
-              key={server.name}
-              accessibilityRole="button"
-              accessibilityLabel={`Stop ignoring ${server.name}`}
-              onPress={() => actions.current?.ignore(server.name, false)}
-            >
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: colors.foregroundMuted,
-                  textDecorationLine: "underline",
-                }}
-              >
-                {server.name}
+    <View style={{ padding: 14, gap: 10, width: 440, maxWidth: "100%" }}>
+      {header}
+      {notice}
+      <ScrollView style={{ maxHeight: 460 }} contentContainerStyle={{ gap: 4 }}>
+        {!chat ? <Text style={muted}>Nothing recorded for this chat yet.</Text> : null}
+        {nothingWrong ? <Text style={muted}>Every server this chat uses is connected.</Text> : null}
+
+        {groups.needsSignIn.length ? (
+          <>
+            <Text style={heading}>NEEDS SIGN-IN · {groups.needsSignIn.length}</Text>
+            <Text style={muted}>Signs in as {chat?.account.label}, then reconnects the chat.</Text>
+            {groups.needsSignIn.map(signInRow)}
+          </>
+        ) : null}
+
+        {groups.reconnectFixes.length ? (
+          <>
+            <View style={{ flexDirection: "row", alignItems: "center", marginTop: 4 }}>
+              <Text style={[heading, { flex: 1, marginTop: 0 }]}>
+                RECONNECT TO USE · {groups.reconnectFixes.length}
               </Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
+              <Button
+                label="Reconnect chat"
+                tone="primary"
+                theme={theme}
+                disabled={busy}
+                onPress={reconnect}
+              />
+            </View>
+            <Text style={muted}>
+              Working on the account now, but this chat still has them down.
+            </Text>
+            {groups.reconnectFixes.map((server) => (
+              <Row key={server.name} theme={theme}>
+                <Dot color={colors.statusSuccess} />
+                <Text style={[name, { flex: 1 }]}>{server.name}</Text>
+                {ignoreLink(server)}
+              </Row>
+            ))}
+          </>
+        ) : null}
+
+        {groups.failed.length ? (
+          <>
+            <Text style={heading}>FAILED · {groups.failed.length}</Text>
+            {groups.failed.map((server) => (
+              <Row key={server.name} theme={theme}>
+                <Dot color={colors.statusDanger} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={name}>{server.name}</Text>
+                  {detailLine(server.detail)}
+                </View>
+                {ignoreLink(server)}
+              </Row>
+            ))}
+          </>
+        ) : null}
+
+        {groups.starting.length ? (
+          <Text style={[muted, { marginTop: 4 }]}>
+            Still starting: {groups.starting.map((server) => server.name).join(", ")}
+            {chat?.provider === "codex"
+              ? ". Codex notes a server once it's up, from the next message on."
+              : ""}
+          </Text>
+        ) : null}
+
+        {groups.connected.length ? (
+          <Pressable accessibilityRole="button" onPress={() => setShowConnected((shown) => !shown)}>
+            <Text style={[muted, { marginTop: 6 }]}>
+              {showConnected ? "▾" : "▸"} Connected · {groups.connected.length}
+              {showConnected ? `: ${groups.connected.map((server) => server.name).join(", ")}` : ""}
+            </Text>
+          </Pressable>
+        ) : null}
+        {chat?.apps.length ? (
+          <Text style={muted} numberOfLines={showConnected ? undefined : 1}>
+            ChatGPT apps · {chat.apps.length}: {chat.apps.join(", ")}
+          </Text>
+        ) : null}
+        {groups.ignored.length ? (
+          <View
+            style={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              gap: 6,
+              alignItems: "center",
+              marginTop: 4,
+            }}
+          >
+            <Text style={muted}>Ignored:</Text>
+            {groups.ignored.map((server) => (
+              <Pressable
+                key={server.name}
+                accessibilityRole="button"
+                accessibilityLabel={`Stop ignoring ${server.name}`}
+                onPress={() => actions.current?.ignore(server.name, false)}
+              >
+                <Text style={[muted, { textDecorationLine: "underline" }]}>{server.name}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+      </ScrollView>
     </View>
   );
 }

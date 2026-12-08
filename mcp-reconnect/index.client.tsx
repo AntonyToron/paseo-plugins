@@ -15,22 +15,40 @@ import {
   setIgnored,
 } from "./client/store";
 import { pillText, RESULT_SHOWN_MS, type PillText } from "./client/summary";
-import { checkChat, ignoreServer, listChatMcp, reconnectChat } from "./shared/contracts";
-import { openSignInTerminal } from "./shared/contracts";
+import {
+  cancelSignIn,
+  checkChat,
+  ignoreServer,
+  listChatMcp,
+  reconnectChat,
+  startSignIn,
+  type ChatMcp,
+} from "./shared/contracts";
 
 const POLL_MS = 10_000;
+/** While a sign-in or check is under way, so its result shows soon after it lands. */
+const BUSY_POLL_MS = 2_000;
+
+const busy = (chats: readonly ChatMcp[]) =>
+  chats.some(
+    (chat) =>
+      chat.checking ||
+      chat.reconnectQueued ||
+      chat.servers.some((server) => server.signIn && server.signIn.state !== "failed"),
+  );
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
- * A pill on each chat whose MCP servers need you: failed, or waiting for a sign-in, leaving out
- * servers you've chosen to ignore. While /mcp-reconnect or a check runs, and for a while after,
- * the pill shows what it's doing and what came back.
+ * A pill on each chat whose MCP servers need you: failed, waiting for a sign-in, or fixed on the
+ * account but still down in the chat, leaving out servers you've chosen to ignore. While a
+ * reconnect, check or sign-in runs, and for a while after, the pill shows what it's doing.
  */
 export default function contribute(client: PluginClientContext) {
   const pills = new Map<string, { registration: PluginButtonRegistration; text: PillText }>();
   const workspaces = new Map<string, string>();
   let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
 
   const reconcile = () => {
     const ignored = ignoredServers();
@@ -66,10 +84,18 @@ export default function contribute(client: PluginClientContext) {
     }
   };
 
+  const schedule = (ms: number) => {
+    if (stopped) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => void poll(), ms);
+  };
+
   const poll = async () => {
+    let next = POLL_MS;
     try {
       const { chats, ignored } = await client.rpc(listChatMcp, {});
       if (stopped) return;
+      if (busy(chats)) next = BUSY_POLL_MS;
       setChats(chats, ignored);
       // Results expire into the plain recorded state.
       for (const agentId of allAgentIds()) {
@@ -85,6 +111,18 @@ export default function contribute(client: PluginClientContext) {
     } catch (error) {
       console.error("[mcp-reconnect] couldn't read the chats' MCP state", error);
     }
+    schedule(next);
+  };
+
+  /** The check a popover runs as it opens: no pill change of its own, since it's routine. */
+  const quietCheck = async (agentId: string) => {
+    try {
+      const { chat } = await client.rpc(checkChat, { agentId });
+      setChat(chat);
+      reconcile();
+    } catch (error) {
+      console.error("[mcp-reconnect] couldn't check the chat's servers", error);
+    }
   };
 
   const run = async (agentId: string, workspaceId: string, kind: "reconnecting" | "checking") => {
@@ -99,7 +137,7 @@ export default function contribute(client: PluginClientContext) {
         setChat(chat);
         setActivity(agentId, { kind: "done", at: Date.now(), reopened });
       } else {
-        const { chat } = await client.rpc(checkChat, { agentId });
+        const { chat } = await client.rpc(checkChat, { agentId, force: true });
         setChat(chat);
         setActivity(agentId, { kind: "done", at: Date.now(), reopened: null });
       }
@@ -111,7 +149,8 @@ export default function contribute(client: PluginClientContext) {
 
   actions.current = {
     reconnect: (agentId, workspaceId) => void run(agentId, workspaceId, "reconnecting"),
-    check: (agentId, workspaceId) => void run(agentId, workspaceId, "checking"),
+    check: (agentId, workspaceId, force) =>
+      void (force ? run(agentId, workspaceId, "checking") : quietCheck(agentId)),
     ignore: (name, ignored) => {
       void client
         .rpc(ignoreServer, { name, ignored })
@@ -124,7 +163,17 @@ export default function contribute(client: PluginClientContext) {
         );
     },
     signIn: async (agentId, server) => {
-      await client.rpc(openSignInTerminal, { agentId, server });
+      const { url } = await client.rpc(startSignIn, { agentId, server });
+      schedule(BUSY_POLL_MS);
+      return url;
+    },
+    cancelSignIn: (agentId, server) => {
+      void client
+        .rpc(cancelSignIn, { agentId, server })
+        .then(() => poll())
+        .catch((error: unknown) =>
+          console.error("[mcp-reconnect] couldn't cancel the sign-in", error),
+        );
     },
   };
 
@@ -145,10 +194,9 @@ export default function contribute(client: PluginClientContext) {
   });
 
   void poll();
-  const timer = setInterval(() => void poll(), POLL_MS);
   return () => {
     stopped = true;
-    clearInterval(timer);
+    if (timer) clearTimeout(timer);
     removeCommand();
     actions.current = null;
     for (const pill of pills.values()) pill.registration.remove();

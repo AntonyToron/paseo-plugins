@@ -7,31 +7,64 @@ export interface McpServerStatus {
   detail: string | null;
 }
 
+const STATUS_START = / - (?=[✔✘✗!⏸]|Needs|Not checked)/;
+
+/** One status as `claude mcp list` and `claude mcp get` print it, or null for one that says nothing. */
+function parseStatus(status: string): Omit<McpServerStatus, "name"> | null {
+  if (status.startsWith("✔")) return { state: "connected", detail: null };
+  if (/needs authentication/i.test(status)) return { state: "needs-auth", detail: null };
+  if (/^[!✗✘]/.test(status)) {
+    // "Connected · tools fetch failed — <why>" connects but gives the chat no tools.
+    const why =
+      status
+        .split(/\s+—\s+/)
+        .slice(1)
+        .join(" — ") || status.replace(/^[!✗✘]\s*/, "");
+    return { state: "failed", detail: why.trim() || null };
+  }
+  return null;
+}
+
 /**
  * Reads `claude mcp list`, one server a line:
- *   github: https://api.githubcopilot.com/mcp (HTTP) - ✔ Connected
+ *   github: https://api.githubcopilot.com/mcp (HTTP) - ✘ Failed to connect — Server rejected …
  *   notion: https://mcp.notion.com/mcp (HTTP) - ! Needs authentication
  *   aws-mcp: uvx … - ! Connected · tools fetch failed — No AWS credentials available.
  * Names can hold colons (`plugin:slack:slack`) but not ": ", so the name ends at the first one.
+ * The status starts at the first " - " before a status mark, since a reason can hold " - " too.
  */
 export function parseMcpList(output: string): McpServerStatus[] {
   const servers: McpServerStatus[] = [];
   for (const line of output.split("\n")) {
     const nameEnd = line.indexOf(": ");
-    const statusStart = line.lastIndexOf(" - ");
-    if (nameEnd <= 0 || statusStart <= nameEnd) continue;
-    const name = line.slice(0, nameEnd).trim();
-    const status = line.slice(statusStart + 3).trim();
-    if (status.startsWith("✔")) servers.push({ name, state: "connected", detail: null });
-    else if (/needs authentication/i.test(status))
-      servers.push({ name, state: "needs-auth", detail: null });
-    else if (/^[!✗]/.test(status)) {
-      // "Connected · tools fetch failed — <why>" connects but gives the chat no tools.
-      const why = status.split(/\s+—\s+/)[1] ?? status.replace(/^[!✗]\s*/, "");
-      servers.push({ name, state: "failed", detail: why.trim() || null });
-    }
+    const match = STATUS_START.exec(line);
+    if (nameEnd <= 0 || !match || match.index <= nameEnd) continue;
+    const status = parseStatus(line.slice(match.index + 3).trim());
+    if (status) servers.push({ name: line.slice(0, nameEnd).trim(), ...status });
   }
   return servers;
+}
+
+/** Reads the `Status:` line of `claude mcp get <name>`. */
+export function parseMcpGet(output: string): Omit<McpServerStatus, "name"> | null {
+  const line = output.split("\n").find((candidate) => /^\s*Status:/.test(candidate));
+  return line ? parseStatus(line.replace(/^\s*Status:\s*/, "").trim()) : null;
+}
+
+// Terminal escape sequences (titles, then cursor moves and colours) are control characters by
+// definition, so matching them means matching control characters.
+// oxlint-disable-next-line no-control-regex
+const TERMINAL_ESCAPES = /\u001b\][^\u0007]*\u0007|\u001b\[[0-9;?]*[A-Za-z]|\r/g;
+
+/** What a pseudo-terminal captured, as text. */
+export const stripTerminal = (output: string) => output.replace(TERMINAL_ESCAPES, "");
+
+/**
+ * The sign-in URL a CLI's `mcp login --no-browser` prints: the one carrying the OAuth callback.
+ */
+export function loginUrlFrom(output: string): string | null {
+  const urls = stripTerminal(output).match(/https:\/\/[^\s"'<>]+/g) ?? [];
+  return urls.find((url) => url.includes("redirect_uri=")) ?? null;
 }
 
 interface DeferredToolsDelta {

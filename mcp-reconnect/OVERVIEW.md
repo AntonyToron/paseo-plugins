@@ -1,12 +1,7 @@
-Chats whose MCP servers failed or need a sign-in get an **MCP** pill on their composer with how many. Pressing it lists each server's state, with the reason a server failed, and offers:
+Chats with MCP servers that need you get an **MCP** pill on their composer. Pressing it shows the account the chat runs on (ZeroSub's, or the CLI's own login) and its servers:
 
-- **Reconnect** restarts the chat's Claude process, keeping the conversation, then checks every server and shows what came back. The pill says when it's restarting, and confirms the new process actually opened.
-- **Check again** checks every server without restarting anything, the way a new Claude process in that folder would see them.
-- **Sign in…** opens a terminal tab running `claude` in the workspace, where `/mcp` can sign servers in. Restarting doesn't fix a server that needs a sign-in. claude.ai connectors link to their settings on claude.ai instead.
-- **Ignore** stops a server you don't use from counting, in every chat.
+- **Needs sign-in**: **Sign in** signs that account in and opens the page in your browser. When you finish, the server is checked and the chat reconnects, after its turn if it's busy.
+- **Reconnect to use**: the account reaches these, but the chat's process still has them down.
+- **Failed**, with the reason, and **Ignore** for servers you don't use.
 
-`/mcp-reconnect` in a chat does the same as Reconnect, with the pill showing progress and the result.
-
-Between checks, the pill follows what Claude records in the chat's transcript whenever its tools change: which servers are still connecting, need a sign-in or failed.
-
-Codex chats get the pill too. Their state comes from the chat's Codex session log and `codex mcp list`: a server that isn't signed in needs a sign-in (**Sign in** runs `codex mcp login <server>` in a terminal tab), and one that never came up past its startup timeout failed. Codex never records a server dropping, so one that went down mid-chat still shows as connected.
+**Reconnect** (or `/mcp-reconnect`) restarts the chat's process, keeping the conversation. The state combines what the chat's process recorded with a live check as its account, run when you open the popover. Works for Claude and Codex chats.

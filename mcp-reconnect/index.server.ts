@@ -1,18 +1,20 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
+  beginSignIn,
   checkChatNow,
+  endSignIn,
   listChats,
   reconnect,
   recordOpen,
   setIgnored,
-  signInTerminal,
 } from "./server/mcp";
 import {
+  cancelSignIn,
   checkChat,
   ignoreServer,
   listChatMcp,
-  openSignInTerminal,
   reconnectChat,
+  startSignIn,
 } from "./shared/contracts";
 
 export default function contribute(server: PluginServerContext) {
@@ -20,7 +22,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(reconnectChat, reconnect);
   server.handle(checkChat, checkChatNow);
   server.handle(ignoreServer, setIgnored);
-  server.handle(openSignInTerminal, signInTerminal);
+  server.handle(startSignIn, beginSignIn);
+  server.handle(cancelSignIn, endSignIn);
   const removeHook = server.addHook("agent.open.before", async ({ request }) => {
     recordOpen(request.agentId);
   });
