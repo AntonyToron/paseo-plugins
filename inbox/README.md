@@ -29,6 +29,15 @@ Priority comes from the repo's **High / Medium / Low Priority** labels. Everythi
 - Diffs come from a local copy of the repo that the plugin keeps to itself (bare, with file contents fetched only when a diff needs them), so big files open instantly and your own checkouts are never touched.
 - Click a line number, or the blue **+** on the line you point at, to leave a comment. Comments stay in the plugin as pending and never go to GitHub. **Send** shows them with a box for a note above them, and sends them as one message to a new chat in the PR's worktree workspace or to one of your chats, the ones on this PR first. It then opens that chat.
 
+## Actions pill
+
+Every open chat gets an **Actions** pill. It lists the pages (artifacts) the chat published, newest first, so you can open one again without asking for the link. Below that are the asks you'd otherwise type, each sent to the chat in one click:
+
+- On a chat whose workspace has a PR: **Open on GitHub**, **Merge latest dev**, **Re-review with sub-agents**, **Squash merge when green** and **I merged it, what's next?**
+- On every chat: **Ask me questions** about what it decided without you, and **Catch me up**.
+
+A message from you can't wait behind a running turn, only interrupt it, so an action sent to a busy chat is held and goes out when the turn ends.
+
 ## Claude's check
 
 Requests that have waited two days or more, and aren't already at the top, get a quick read by Claude Haiku on your Claude subscription. It reads the PR's description and searches Slack once for messages about the PR. If someone is waiting on the review, asked for it, or the PR blocks a release or a customer, it moves to **Look at these first** with Claude's reason and a **Slack** button for the message. If the review looks covered by someone else, the row gets a note instead. It never hides a request.

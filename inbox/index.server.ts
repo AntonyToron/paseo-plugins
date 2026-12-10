@@ -1,5 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { actionChats, chatArtifacts, sendAction, stopHeldActions } from "./server/chat-actions";
 import { chatPullRequests } from "./server/chat-prs";
+import { listActionChats, listChatArtifacts, sendQuickAction } from "./shared/actions";
 import {
   listComments,
   removeComment,
@@ -53,5 +55,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(deleteComment, removeComment);
   server.handle(getSendTargets, sendTargets);
   server.handle(sendComments, sendPendingComments);
-  return () => {};
+  server.handle(listActionChats, actionChats);
+  server.handle(listChatArtifacts, chatArtifacts);
+  server.handle(sendQuickAction, sendAction);
+  return () => stopHeldActions();
 }

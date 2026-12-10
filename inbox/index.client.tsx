@@ -6,6 +6,7 @@ import type {
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Text } from "react-native";
+import { addActionPills } from "./client/actions-pill";
 import { InboxScreen, needsYouCount, useInbox } from "./client/inbox-screen";
 import { addReviewPills } from "./client/review-pills";
 import { ReviewScreen } from "./client/review-screen";
@@ -46,6 +47,7 @@ export default function contribute(client: PluginClientContext) {
   };
   const removers = [
     addReviewPills(client, openReview),
+    addActionPills(client),
     client.addScreen({
       id: SCREEN_ID,
       title: "PR inbox",
