@@ -14,6 +14,8 @@ The same grouping can also be your whole sidebar. Pick **Needs me** under Settin
 
 Chats that open in a repo's main checkout, where `paseo.json` sets up worktrees, are told to start new branches in their own worktree workspace with `paseo run --new-workspace worktree` rather than switching branches in the shared checkout. Each piece of work then gets its own branch, Changes, PR link and scripts, and archiving the workspace removes the worktree. Questions, investigation and work on the checkout's current branch stay in the chat.
 
+Every chat is also told, as it opens, which other chats share its workspace (up to 12, most recently active first), so it can ask one that already knows the answer with `paseo send <id>` instead of working it out again.
+
 PR details come from `gh` on the machine running Paseo, so it must be installed and signed in there.
 
 ## Install
