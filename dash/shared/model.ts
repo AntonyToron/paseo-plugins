@@ -37,6 +37,8 @@ export const dashRow = z.object({
   pullRequestError: z.string().nullable(),
   /** Work that only exists in this workspace's worktree and would go with it. */
   archiveRisks: z.array(z.string()),
+  /** The start of the chat's latest finished reply: where it left off. */
+  lastSaid: z.string().nullable(),
 });
 export type DashRow = z.infer<typeof dashRow>;
 

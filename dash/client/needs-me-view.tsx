@@ -58,6 +58,7 @@ function createStyles({ colors }: PluginTheme) {
     title: { flex: 1, fontSize: 13, color: colors.foreground },
     time: { fontSize: 11, color: colors.foregroundMuted },
     detail: { fontSize: 12, color: colors.foregroundMuted },
+    lastSaid: { fontSize: 12, color: colors.foregroundMuted, fontStyle: "italic" as const },
     attention: { color: colors.statusWarning },
     action: { fontSize: 11, color: colors.accent },
   };
@@ -100,7 +101,11 @@ function WorkspaceRow({
   const [archiving, setArchiving] = useState(false);
   if (!workspace) return null;
   const pullRequest = dashRow?.pullRequest ?? null;
-  const { detail } = placeWorkspace(workspace.indicator, pullRequest);
+  const { group, detail } = placeWorkspace(workspace.indicator, pullRequest);
+  // Where the chat left off: shown where catching up matters, and on any row you point at.
+  const lastSaid = dashRow?.lastSaid ?? null;
+  const showLastSaid =
+    Boolean(lastSaid) && (hovered || group === "needs-you" || group === "unread");
   const urgent = workspace.indicator === "needs_input" || workspace.indicator === "failed";
   const canArchive = readyToArchive(pullRequest, dashRow?.archiveRisks ?? []);
   return (
@@ -146,6 +151,11 @@ function WorkspaceRow({
         {detail ? (
           <Text style={[styles.detail, urgent && styles.attention]} numberOfLines={1}>
             {detail}
+          </Text>
+        ) : null}
+        {showLastSaid ? (
+          <Text style={styles.lastSaid} numberOfLines={hovered ? 3 : 1}>
+            {lastSaid}
           </Text>
         ) : null}
       </View>

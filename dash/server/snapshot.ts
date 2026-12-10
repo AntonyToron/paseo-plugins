@@ -194,7 +194,19 @@ async function buildRow(
     pullRequest,
     pullRequestError,
     archiveRisks: archiveRisks(workspace),
+    lastSaid: latestReply(agents, chatScans),
   };
+}
+
+/** The latest finished reply across the workspace's chats. */
+function latestReply(agents: Agent[], chatScans: Map<string, ChatScan>): string | null {
+  let latest: ChatScan | null = null;
+  for (const agent of agents) {
+    const scan = chatScans.get(agent.id);
+    if (scan?.lastSaid && (scan.lastFinishedAt ?? "") > (latest?.lastFinishedAt ?? ""))
+      latest = scan;
+  }
+  return latest?.lastSaid ?? null;
 }
 
 export async function getSnapshot(_input: unknown, { paseo }: PluginHandlerContext) {

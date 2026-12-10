@@ -8,4 +8,5 @@ function paseoHome(): string {
   return resolve(raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw);
 }
 
-export const pluginDataPath = (file: string) => join(paseoHome(), "plugin-data", "paseo-dash", file);
+export const pluginDataPath = (file: string) =>
+  join(paseoHome(), "plugin-data", "paseo-dash", file);

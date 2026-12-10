@@ -81,6 +81,7 @@ function createStyles({ colors }: PluginTheme) {
       minHeight: 22,
     },
     detail: { flex: 1, fontSize: 12, color: colors.foregroundMuted },
+    lastSaid: { fontSize: 12, color: colors.foregroundMuted, fontStyle: "italic" as const },
     button: {
       paddingHorizontal: 9,
       paddingVertical: 3,
@@ -230,6 +231,11 @@ function Row({
           />
         ) : null}
       </View>
+      {row.lastSaid && (row.group === "needs-you" || row.group === "unread") ? (
+        <Text style={styles.lastSaid} numberOfLines={2}>
+          {row.lastSaid}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }

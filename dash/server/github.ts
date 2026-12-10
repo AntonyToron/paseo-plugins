@@ -26,15 +26,26 @@ interface CacheEntry {
 
 const OPEN_TTL_MS = 90_000;
 const CLOSED_TTL_MS = 30 * 60_000;
-const FIELDS = "number,url,state,isDraft,author,reviewDecision,commits,comments,reviews,statusCheckRollup";
+const FIELDS =
+  "number,url,state,isDraft,author,reviewDecision,commits,comments,reviews,statusCheckRollup";
 // Bots that comment on every PR; their posts aren't news for a reviewer.
-const BOTS = new Set(["github-actions", "coderabbitai", "vercel", "claude", "codecov", "sentry-io", "linear", "cursor"]);
+const BOTS = new Set([
+  "github-actions",
+  "coderabbitai",
+  "vercel",
+  "claude",
+  "codecov",
+  "sentry-io",
+  "linear",
+  "cursor",
+]);
 
 const cache = new Map<string, CacheEntry>();
 const repoByCwd = new Map<string, Promise<string>>();
 let myLogin: Promise<string> | null = null;
 
-const gh = async (args: string[], cwd?: string) => (await execCommand("gh", args, { cwd, timeout: 30_000 })).stdout.trim();
+const gh = async (args: string[], cwd?: string) =>
+  (await execCommand("gh", args, { cwd, timeout: 30_000 })).stdout.trim();
 
 function me(): Promise<string> {
   myLogin ??= gh(["api", "user", "--jq", ".login"]).catch((error: unknown) => {
@@ -84,10 +95,14 @@ function fetchPullRequest(repo: string, number: number): Promise<PullRequestJson
 function checksState(rollup: PullRequestJson["statusCheckRollup"]): PullRequestSummary["checks"] {
   if (!rollup?.length) return "none";
   const failed = rollup.some((check) =>
-    ["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "ERROR"].includes(check.conclusion ?? check.state ?? ""),
+    ["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "ERROR"].includes(
+      check.conclusion ?? check.state ?? "",
+    ),
   );
   if (failed) return "failed";
-  const pending = rollup.some((check) => (check.status && check.status !== "COMPLETED") || check.state === "PENDING");
+  const pending = rollup.some(
+    (check) => (check.status && check.status !== "COMPLETED") || check.state === "PENDING",
+  );
   return pending ? "pending" : "passed";
 }
 
@@ -95,7 +110,11 @@ const isPerson = (login: string | undefined, mine: string) =>
   Boolean(login) && login !== mine && !BOTS.has(login ?? "") && !login?.endsWith("[bot]");
 
 /** `since` is when the chat last finished a turn; with no such turn, nothing counts as new. */
-export async function summarizePullRequest(repo: string, number: number, since: string | null): Promise<PullRequestSummary> {
+export async function summarizePullRequest(
+  repo: string,
+  number: number,
+  since: string | null,
+): Promise<PullRequestSummary> {
   const [pr, mine] = await Promise.all([fetchPullRequest(repo, number), me()]);
   const after = (iso: string | null | undefined) => Boolean(since && iso && iso > since);
   const decision = pr.reviewDecision;
@@ -106,12 +125,20 @@ export async function summarizePullRequest(repo: string, number: number, since: 
     isDraft: pr.isDraft,
     mine: pr.author.login === mine,
     checks: checksState(pr.statusCheckRollup),
-    reviewDecision: decision === "APPROVED" || decision === "CHANGES_REQUESTED" || decision === "REVIEW_REQUIRED" ? decision : null,
+    reviewDecision:
+      decision === "APPROVED" || decision === "CHANGES_REQUESTED" || decision === "REVIEW_REQUIRED"
+        ? decision
+        : null,
     newCommits: pr.commits.filter(
-      (commit) => after(commit.committedDate) && !commit.authors.some((author) => author.login === mine),
+      (commit) =>
+        after(commit.committedDate) && !commit.authors.some((author) => author.login === mine),
     ).length,
     newComments:
-      pr.comments.filter((comment) => after(comment.createdAt) && isPerson(comment.author?.login, mine)).length +
-      pr.reviews.filter((review) => after(review.submittedAt) && isPerson(review.author?.login, mine)).length,
+      pr.comments.filter(
+        (comment) => after(comment.createdAt) && isPerson(comment.author?.login, mine),
+      ).length +
+      pr.reviews.filter(
+        (review) => after(review.submittedAt) && isPerson(review.author?.login, mine),
+      ).length,
   };
 }
