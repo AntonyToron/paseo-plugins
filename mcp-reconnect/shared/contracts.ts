@@ -53,11 +53,32 @@ export const listChatMcp = defineRpc({
   output: z.object({ chats: z.array(chatMcp), ignored: z.array(z.string()) }),
 });
 
-/** Restarts the chat's process, waits for it to reopen, then checks its servers. */
+export const childChat = z.object({ id: z.string(), title: z.string(), busy: z.boolean() });
+
+/** What a restart would touch: background work it stops, and the chat's child chats. */
+export const reconnectPlan = defineRpc({
+  name: "mcp.reconnect-plan",
+  input: agentRef,
+  output: z.object({
+    background: z.array(z.object({ kind: z.string(), description: z.string() })),
+    children: z.array(childChat),
+  }),
+});
+
+/**
+ * Restarts the chat's process, waits for it to reopen, then checks its servers. With
+ * `withChildren`, its idle child chats restart too, so they pick up the same servers.
+ */
 export const reconnectChat = defineRpc({
   name: "mcp.reconnect",
-  input: agentRef,
-  output: z.object({ reopened: z.boolean(), chat: chatMcp }),
+  input: agentRef.extend({ withChildren: z.boolean().optional() }),
+  output: z.object({
+    reopened: z.boolean(),
+    chat: chatMcp,
+    childrenReconnected: z.number(),
+    /** Child chats left alone because they were mid-turn. */
+    childrenSkipped: z.array(z.string()),
+  }),
 });
 
 /** Checks the chat's account's servers live, unless a check is under a minute old. */

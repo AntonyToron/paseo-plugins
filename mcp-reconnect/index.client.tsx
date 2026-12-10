@@ -21,6 +21,7 @@ import {
   ignoreServer,
   listChatMcp,
   reconnectChat,
+  reconnectPlan,
   startSignIn,
   type ChatMcp,
 } from "./shared/contracts";
@@ -125,7 +126,12 @@ export default function contribute(client: PluginClientContext) {
     }
   };
 
-  const run = async (agentId: string, workspaceId: string, kind: "reconnecting" | "checking") => {
+  const run = async (
+    agentId: string,
+    workspaceId: string,
+    kind: "reconnecting" | "checking",
+    withChildren = false,
+  ) => {
     if (activityOf(agentId)?.kind === "reconnecting" || activityOf(agentId)?.kind === "checking")
       return;
     workspaces.set(agentId, workspaceId);
@@ -133,9 +139,19 @@ export default function contribute(client: PluginClientContext) {
     reconcile();
     try {
       if (kind === "reconnecting") {
-        const { reopened, chat } = await client.rpc(reconnectChat, { agentId });
+        const { reopened, chat, childrenReconnected, childrenSkipped } = await client.rpc(
+          reconnectChat,
+          { agentId, withChildren },
+        );
         setChat(chat);
-        setActivity(agentId, { kind: "done", at: Date.now(), reopened });
+        setActivity(agentId, {
+          kind: "done",
+          at: Date.now(),
+          reopened,
+          children: withChildren
+            ? { reconnected: childrenReconnected, skipped: childrenSkipped }
+            : undefined,
+        });
       } else {
         const { chat } = await client.rpc(checkChat, { agentId, force: true });
         setChat(chat);
@@ -148,7 +164,9 @@ export default function contribute(client: PluginClientContext) {
   };
 
   actions.current = {
-    reconnect: (agentId, workspaceId) => void run(agentId, workspaceId, "reconnecting"),
+    reconnect: (agentId, workspaceId, withChildren) =>
+      void run(agentId, workspaceId, "reconnecting", withChildren),
+    plan: (agentId) => client.rpc(reconnectPlan, { agentId }),
     check: (agentId, workspaceId, force) =>
       void (force ? run(agentId, workspaceId, "checking") : quietCheck(agentId)),
     ignore: (name, ignored) => {
@@ -180,16 +198,16 @@ export default function contribute(client: PluginClientContext) {
   const removeCommand = client.addSlashCommand({
     name: "mcp-reconnect",
     description:
-      "Restart this chat's Claude or Codex process so every MCP server reconnects, then show what came back",
-    argumentHint: "",
+      "Restart this chat's Claude or Codex process so every MCP server reconnects; `all` restarts its idle child chats too",
+    argumentHint: "[all]",
     context: "agent",
     // The pill above the composer shows progress and the result; the command returns at once.
-    onSubmit: ({ agent, workspace }: PluginAgentCommandContext) => {
+    onSubmit: ({ agent, workspace, args }: PluginAgentCommandContext & { args: string }) => {
       if (agent.status === "running")
         throw new Error(
           "The chat is mid-turn, and restarting it would cut the turn off. Wait for it to finish.",
         );
-      void run(agent.id, workspace.id, "reconnecting");
+      void run(agent.id, workspace.id, "reconnecting", args.trim() === "all");
     },
   });
 

@@ -10,6 +10,7 @@ import type {
   checkChat,
   ignoreServer,
   reconnectChat,
+  reconnectPlan,
   ServerRow,
   startSignIn,
 } from "../shared/contracts";
@@ -191,8 +192,44 @@ export async function checkChatNow(
   return { chat: view };
 }
 
+const PARENT_LABEL = "paseo.parent-agent-id";
+
+/**
+ * The chat's child chats whose process is open: a closed one starts with fresh servers anyway.
+ */
+async function childChats(paseo: Paseo, agentId: string) {
+  return (await allPages((cursor) => paseo.agents.list({ page: { limit: PAGE_LIMIT, cursor } })))
+    .map((entry) => entry.agent)
+    .filter(
+      (agent) =>
+        agent.labels?.[PARENT_LABEL] === agentId && !agent.archivedAt && agent.status !== "closed",
+    )
+    .map((agent) => ({
+      id: agent.id,
+      title: agent.title ?? "Untitled chat",
+      busy: agent.status === "running",
+    }));
+}
+
+export async function planReconnect(
+  { agentId }: RpcInput<typeof reconnectPlan>,
+  { paseo }: { paseo: Paseo },
+) {
+  const [items, children] = await Promise.all([
+    paseo.agents.ref(agentId).backgroundWork.list({ timeout: 10_000 }),
+    childChats(paseo, agentId),
+  ]);
+  return {
+    background: items.map((item) => ({
+      kind: item.kind,
+      description: item.description ?? item.command ?? item.kind,
+    })),
+    children,
+  };
+}
+
 export async function reconnect(
-  { agentId }: RpcInput<typeof reconnectChat>,
+  { agentId, withChildren }: RpcInput<typeof reconnectChat>,
   { paseo }: { paseo: Paseo },
 ) {
   const chat = await findChat(paseo, agentId);
@@ -200,11 +237,26 @@ export async function reconnect(
     throw new Error(
       "The chat is mid-turn, and restarting it would cut the turn off. Wait for it to finish.",
     );
-  const reopened = await reload(paseo, chat.id);
+  const children = withChildren ? await childChats(paseo, chat.id) : [];
+  const idle = children.filter((child) => !child.busy);
+  const [reopened] = await Promise.all([
+    reload(paseo, chat.id),
+    ...idle.map((child) =>
+      reload(paseo, child.id).catch((error: unknown) => {
+        console.error(`[mcp-reconnect] couldn't reconnect child chat ${child.id}`, error);
+        return false;
+      }),
+    ),
+  ]);
   await refreshLive(chat.family, chat.account, chat.cwd);
   const view = await chatView(chat);
   if (!view) throw new Error("Nothing is recorded for this chat yet.");
-  return { reopened, chat: view };
+  return {
+    reopened,
+    chat: view,
+    childrenReconnected: idle.length,
+    childrenSkipped: children.filter((child) => child.busy).map((child) => child.title),
+  };
 }
 
 export async function beginSignIn(

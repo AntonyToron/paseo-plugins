@@ -4,7 +4,13 @@ import type { ChatMcp } from "../shared/contracts";
 export type Activity =
   | { kind: "reconnecting" }
   | { kind: "checking" }
-  | { kind: "done"; at: number; reopened: boolean | null }
+  | {
+      kind: "done";
+      at: number;
+      reopened: boolean | null;
+      /** Child chats restarted with it, and the busy ones left alone. */
+      children?: { reconnected: number; skipped: string[] };
+    }
   | { kind: "error"; at: number; message: string };
 
 export interface ChatView {

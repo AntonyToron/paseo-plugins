@@ -7,8 +7,14 @@ import type { ServerRow } from "../shared/contracts";
 import { ignoredServers, subscribe, view } from "./store";
 import { ago, groupServers, RESULT_SHOWN_MS } from "./summary";
 
+export interface ReconnectPlan {
+  background: { kind: string; description: string }[];
+  children: { id: string; title: string; busy: boolean }[];
+}
+
 export interface PopoverActions {
-  reconnect(agentId: string, workspaceId: string): void;
+  reconnect(agentId: string, workspaceId: string, withChildren: boolean): void;
+  plan(agentId: string): Promise<ReconnectPlan>;
   check(agentId: string, workspaceId: string, force: boolean): void;
   ignore(name: string, ignored: boolean): void;
   signIn(agentId: string, server: string): Promise<string>;
@@ -103,6 +109,8 @@ export function McpPopover(props: PluginButtonContentProps) {
   const ignored = useSyncExternalStore(subscribe, ignoredServers);
   const [showConnected, setShowConnected] = useState(false);
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
+  const [plan, setPlan] = useState<ReconnectPlan | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
   const theme = props.theme;
   const { colors } = theme;
   const workspaceId = props.workspaceId;
@@ -125,7 +133,23 @@ export function McpPopover(props: PluginButtonContentProps) {
     marginTop: 4,
   };
 
-  const reconnect = () => actions.current?.reconnect(agentId, workspaceId);
+  // A restart stops the chat's background work and leaves its child chats on their old servers,
+  // so when it has either, ask which it should be rather than guessing.
+  const reconnect = () => {
+    setPlanError(null);
+    void actions.current
+      ?.plan(agentId)
+      .then((found) => {
+        if (!found.background.length && !found.children.length)
+          actions.current?.reconnect(agentId, workspaceId, false);
+        else setPlan(found);
+      })
+      .catch((error: unknown) => setPlanError(errorText(error)));
+  };
+  const confirmReconnect = (withChildren: boolean) => {
+    setPlan(null);
+    actions.current?.reconnect(agentId, workspaceId, withChildren);
+  };
   const signIn = (server: string) => {
     setRowErrors((current) => {
       const next = { ...current };
@@ -244,7 +268,63 @@ export function McpPopover(props: PluginButtonContentProps) {
     );
   })();
 
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const planPanel = plan
+    ? (() => {
+        const idle = plan.children.filter((child) => !child.busy);
+        const busyChildren = plan.children.filter((child) => child.busy);
+        return (
+          <View
+            style={{
+              gap: 8,
+              padding: 10,
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: colors.border,
+              backgroundColor: colors.surface1,
+            }}
+          >
+            {plan.background.length ? (
+              <Text style={muted}>
+                Restarting stops{" "}
+                {plural(plan.background.length, "background task", "background tasks")}:{" "}
+                {plan.background.map((item) => item.description).join("; ")}.
+              </Text>
+            ) : null}
+            {plan.children.length ? (
+              <Text style={muted}>
+                It has {plural(plan.children.length, "child chat", "child chats")}
+                {busyChildren.length
+                  ? `; ${busyChildren.map((child) => child.title).join(", ")} ${busyChildren.length === 1 ? "is" : "are"} mid-turn and would be left alone`
+                  : ""}
+                .
+              </Text>
+            ) : null}
+            <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+              {idle.length ? (
+                <Button
+                  label={`Reconnect with ${plural(idle.length, "child chat", "child chats")}`}
+                  tone="primary"
+                  theme={theme}
+                  onPress={() => confirmReconnect(true)}
+                />
+              ) : null}
+              <Button
+                label={idle.length ? "Just this chat" : "Reconnect anyway"}
+                tone={idle.length ? "default" : "primary"}
+                theme={theme}
+                onPress={() => confirmReconnect(false)}
+              />
+              <Button label="Cancel" tone="quiet" theme={theme} onPress={() => setPlan(null)} />
+            </View>
+          </View>
+        );
+      })()
+    : null;
+
   const notice = (() => {
+    if (planError)
+      return detailLine(`Couldn't look up the chat's background work: ${planError}`, true);
     if (activity?.kind === "error" && Date.now() - activity.at < RESULT_SHOWN_MS)
       return detailLine(activity.message, true);
     if (activity?.kind === "done" && activity.reopened === false)
@@ -252,6 +332,16 @@ export function McpPopover(props: PluginButtonContentProps) {
         "Paseo didn't confirm the chat reopened within 30 seconds. Try again.",
         true,
       );
+    if (
+      activity?.kind === "done" &&
+      activity.children &&
+      Date.now() - activity.at < RESULT_SHOWN_MS
+    ) {
+      const { reconnected, skipped } = activity.children;
+      return detailLine(
+        `Reconnected with ${plural(reconnected, "child chat", "child chats")}${skipped.length ? `; left ${skipped.join(", ")} alone mid-turn` : ""}.`,
+      );
+    }
     if (chat?.checkError) return detailLine(`Last check failed: ${chat.checkError}`, true);
     if (chat?.reconnectQueued)
       return detailLine("Signed in. The chat reconnects when this turn ends.");
@@ -264,6 +354,7 @@ export function McpPopover(props: PluginButtonContentProps) {
   return (
     <View style={{ padding: 14, gap: 10, width: 440, maxWidth: "100%" }}>
       {header}
+      {planPanel}
       {notice}
       <ScrollView style={{ maxHeight: 460 }} contentContainerStyle={{ gap: 4 }}>
         {!chat ? <Text style={muted}>Nothing recorded for this chat yet.</Text> : null}

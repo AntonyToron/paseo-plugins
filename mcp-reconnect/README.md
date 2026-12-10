@@ -13,7 +13,7 @@ Chats with servers that need you get an **MCP** pill on their composer with how 
 - **Failed**, with the reason.
 - **Ignore** stops a server you don't use from counting, in every chat.
 
-**Reconnect** restarts the chat's process and confirms it reopened. **Check** checks the account's servers again. `/mcp-reconnect` in a chat does the same as Reconnect. Neither runs while the chat is mid-turn, since a restart would cut the turn off.
+**Reconnect** restarts the chat's process and confirms it reopened. A restart stops the chat's background work, and child chats keep their old servers, so when the chat has either, Reconnect first says what's running and offers **Reconnect with child chats** (its idle child chats restart too; ones mid-turn are left alone) or **Just this chat**. **Check** checks the account's servers again. `/mcp-reconnect` in a chat reconnects it straight away, and `/mcp-reconnect all` takes its idle child chats along. Neither runs while the chat is mid-turn, since a restart would cut the turn off.
 
 ## Where the state comes from
 

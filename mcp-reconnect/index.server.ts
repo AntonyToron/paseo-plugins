@@ -4,6 +4,7 @@ import {
   checkChatNow,
   endSignIn,
   listChats,
+  planReconnect,
   reconnect,
   recordOpen,
   setIgnored,
@@ -14,11 +15,13 @@ import {
   ignoreServer,
   listChatMcp,
   reconnectChat,
+  reconnectPlan,
   startSignIn,
 } from "./shared/contracts";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(listChatMcp, listChats);
+  server.handle(reconnectPlan, planReconnect);
   server.handle(reconnectChat, reconnect);
   server.handle(checkChat, checkChatNow);
   server.handle(ignoreServer, setIgnored);
